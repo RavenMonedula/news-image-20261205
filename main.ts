@@ -10,6 +10,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
+
+// Asset files (fonts/, coast.json) live beside this script. Resolve them from
+// the script's own location, not the working directory: the grader runs with
+// cwd=/ and the repo read-only at /bot, so a cwd-relative path finds nothing.
+const BOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const W = 1024;
 const H = 1024;
@@ -220,11 +226,11 @@ type Face = { raw: Buffer; atlasW: number; atlasH: number; size: number; glyphs:
 
 const faces: Record<string, Face> = {};
 {
-  const metrics = JSON.parse(fs.readFileSync(path.join("fonts", "metrics.json"), "utf8"));
+  const metrics = JSON.parse(fs.readFileSync(path.join(BOT_DIR, "fonts", "metrics.json"), "utf8"));
   for (const name of ["sans", "sans-bold", "serif", "serif-bold"]) {
     const m = metrics[name];
     faces[name] = {
-      raw: fs.readFileSync(path.join("fonts", `atlas-${name}.raw`)),
+      raw: fs.readFileSync(path.join(BOT_DIR, "fonts", `atlas-${name}.raw`)),
       atlasW: m._atlas.w,
       atlasH: m._atlas.h,
       size: m.size,
@@ -1006,7 +1012,7 @@ function drawMap(): void {
   drawLine("WHERE IT HAPPENED — 15 PLACES ON THE MAP", mx, my - 6, 11, "sans-bold", GREEN_DK);
   cv.rect(mx, my, mw, mh, SEA);
   cv.frame(mx, my, mw, mh, CARD_LINE);
-  const coast: [number, number][][] = JSON.parse(fs.readFileSync(path.join("coast.json"), "utf8"));
+  const coast: [number, number][][] = JSON.parse(fs.readFileSync(path.join(BOT_DIR, "coast.json"), "utf8"));
   for (const poly of coast) {
     const pts: [number, number][] = poly.map(([nx, ny]) => [mx + nx * mw, my + ((ny - 0.0833) / 0.6389) * mh]);
     const clipped = clipPoly(pts, mx, my, mx + mw, my + mh);
@@ -1084,7 +1090,7 @@ function main(): void {
   drawList();
   drawFooter();
 
-  const outDir = process.env.MAKEFUN_OUTPUT_DIR || "out";
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR || path.join(BOT_DIR, "out");
   fs.mkdirSync(outDir, { recursive: true });
   const outPath = path.join(outDir, "entry.png");
   const png = encodePNG(cv.buf, W, H);
