@@ -273,7 +273,13 @@ function wrapText(text: string, size: number, faceName: string, maxW: number): s
   return lines;
 }
 
-// draw one glyph's ink box, scaled, alpha-blended
+// draw one glyph's ink box, scaled, alpha-blended.
+// The atlas is rendered at 56px; body text is drawn at ~9-11px, i.e. a
+// ~5x downscale. Point-sampling one source pixel per destination pixel
+// (the old code) discards ~96% of the ink and makes small text look
+// smudged. Here each destination pixel averages ALL source pixels its
+// box covers (area/box filter), which reconstructs the correct
+// antialiased coverage and keeps small glyphs sharp.
 function drawGlyph(face: Face, ch: string, penX: number, baselineY: number, size: number, color: RGB): number {
   const g = glyphFor(face, ch);
   const s = size / face.size;
@@ -283,12 +289,33 @@ function drawGlyph(face: Face, ch: string, penX: number, baselineY: number, size
     const dh = Math.max(1, Math.round(g.h * s));
     const dx0 = Math.round(penX + g.ox * s);
     const dy0 = Math.round(baselineY + g.oy * s);
+    const raw = face.raw;
+    const aw = face.atlasW;
     for (let yy = 0; yy < dh; yy++) {
-      const sy = Math.min(g.h - 1, Math.floor((yy / dh) * g.h));
+      const fy0 = (yy / dh) * g.h;
+      const fy1 = ((yy + 1) / dh) * g.h;
+      const y0i = Math.floor(fy0);
+      const y1i = Math.min(g.h, Math.ceil(fy1));
       for (let xx = 0; xx < dw; xx++) {
-        const sx = Math.min(g.w - 1, Math.floor((xx / dw) * g.w));
-        const a = face.raw[(g.y + sy) * face.atlasW + (g.x + sx)] / 255;
-        if (a > 0) cv.blend(dx0 + xx, dy0 + yy, color, a);
+        const fx0 = (xx / dw) * g.w;
+        const fx1 = ((xx + 1) / dw) * g.w;
+        const x0i = Math.floor(fx0);
+        const x1i = Math.min(g.w, Math.ceil(fx1));
+        let sum = 0;
+        let wsum = 0;
+        for (let sy = y0i; sy < y1i; sy++) {
+          const wy = Math.min(sy + 1, fy1) - Math.max(sy, fy0);
+          if (wy <= 0) continue;
+          const row = (g.y + sy) * aw + g.x;
+          for (let sx = x0i; sx < x1i; sx++) {
+            const wx = Math.min(sx + 1, fx1) - Math.max(sx, fx0);
+            if (wx <= 0) continue;
+            sum += raw[row + sx] * wx * wy;
+            wsum += wx * wy;
+          }
+        }
+        const a = wsum > 0 ? sum / wsum / 255 : 0;
+        if (a > 0.01) cv.blend(dx0 + xx, dy0 + yy, color, Math.min(1, a));
       }
     }
   }
@@ -359,54 +386,38 @@ function badge(cx: number, cy: number, n: number, r = 11): void {
 // ---------------------------------------------------------------- illustrations
 // All scenes are flat vector shapes drawn inside the given rect. No photos.
 
-function heroF16(x: number, y: number, w: number, h: number): void {
-  cv.band(x, y, w, Math.round(h * 0.62), [38, 42, 84], [196, 110, 72]);
-  cv.circle(x + w * 0.74, y + h * 0.42, 17, [232, 178, 90]);
-  cv.circle(x + w * 0.74, y + h * 0.42, 12, [240, 200, 120]);
-  cv.rect(x, y + Math.round(h * 0.62), w, Math.round(h * 0.38), [24, 68, 78]);
-  cv.rect(x, y + Math.round(h * 0.62), w, 2, [120, 170, 180]);
-  // jet silhouette, flying right
-  const jx = x + w * 0.2;
-  const jy = y + h * 0.3;
+
+function heroMine(x: number, y: number, w: number, h: number): void {
+  cv.band(x, y, w, h, [236, 196, 132], [214, 172, 118]);
+  cv.circle(x + w * 0.82, y + h * 0.22, 14, [246, 216, 142]);
+  cv.circle(x + w * 0.82, y + h * 0.22, 9, [250, 226, 160]);
+  // mountains
   cv.polygon(
     [
-      [jx, jy],
-      [jx + 78, jy - 4],
-      [jx + 96, jy + 2],
-      [jx + 78, jy + 7],
-      [jx + 52, jy + 6],
-      [jx + 34, jy + 16],
-      [jx + 26, jy + 6],
-      [jx + 8, jy + 8],
-      [jx + 16, jy + 2],
+      [x, y + h],
+      [x + w * 0.26, y + h * 0.28],
+      [x + w * 0.54, y + h],
     ],
-    [18, 20, 28],
+    [146, 110, 74],
   );
   cv.polygon(
     [
-      [jx + 40, jy - 2],
-      [jx + 58, jy - 20],
-      [jx + 64, jy - 2],
+      [x + w * 0.42, y + h],
+      [x + w * 0.7, y + h * 0.34],
+      [x + w, y + h],
     ],
-    [18, 20, 28],
+    [120, 90, 60],
   );
-  cv.line(jx - 30, jy + 2, jx - 2, jy + 1, 2, [240, 220, 200]);
-  // drone boat on the sea
-  const bx = x + w * 0.58;
-  const by = y + h * 0.8;
-  cv.polygon(
-    [
-      [bx, by],
-      [bx + 44, by],
-      [bx + 36, by + 8],
-      [bx + 6, by + 8],
-    ],
-    [12, 16, 22],
-  );
-  cv.line(bx + 20, by, bx + 20, by - 12, 2, [12, 16, 22]);
-  cv.circle(bx + 20, by - 14, 3, [232, 178, 90]);
-  cv.line(bx - 12, by + 10, bx + 8, by + 10, 1, [150, 190, 195]);
-  cv.line(bx + 40, by + 12, bx + 58, by + 12, 1, [150, 190, 195]);
+  // ground
+  cv.rect(x, y + h * 0.86, w, h * 0.14, [168, 140, 100]);
+  // mine entrance (dark arch)
+  cv.rect(x + w * 0.42, y + h * 0.6, 44, h * 0.4, [40, 36, 30]);
+  cv.circle(x + w * 0.42 + 22, y + h * 0.6, 22, [40, 36, 30]);
+  // haul truck
+  cv.rect(x + w * 0.1, y + h * 0.8, 26, 10, [200, 170, 60]);
+  cv.rect(x + w * 0.1 + 18, y + h * 0.72, 10, 8, [200, 170, 60]);
+  cv.circle(x + w * 0.1 + 6, y + h * 0.9, 4, [30, 30, 30]);
+  cv.circle(x + w * 0.1 + 20, y + h * 0.9, 4, [30, 30, 30]);
 }
 
 function heroKyiv(x: number, y: number, w: number, h: number): void {
@@ -468,30 +479,6 @@ function heroFortHood(x: number, y: number, w: number, h: number): void {
 }
 
 // ---- medium thumbnails (52x56) ----
-function thumbMine(x: number, y: number, w: number, h: number): void {
-  cv.rect(x, y, w, h, [214, 196, 168]);
-  cv.polygon(
-    [
-      [x, y + h],
-      [x + w * 0.3, y + h * 0.25],
-      [x + w * 0.55, y + h],
-    ],
-    [146, 110, 74],
-  );
-  cv.polygon(
-    [
-      [x + w * 0.4, y + h],
-      [x + w * 0.72, y + h * 0.3],
-      [x + w, y + h],
-    ],
-    [120, 90, 60],
-  );
-  cv.circle(x + w * 0.5, y + h * 0.62, 9, [40, 36, 30]);
-  cv.rect(x + w * 0.5 - 9, y + h * 0.62, 18, h * 0.38, [40, 36, 30]);
-  cv.rect(x + w * 0.14, y + h * 0.82, 12, 6, [200, 170, 60]);
-  cv.circle(x + w * 0.17, y + h * 0.9, 3, [30, 30, 30]);
-  cv.circle(x + w * 0.24, y + h * 0.9, 3, [30, 30, 30]);
-}
 
 function thumbMissile(x: number, y: number, w: number, h: number): void {
   cv.rect(x, y, w, h, [226, 200, 150]);
@@ -520,20 +507,6 @@ function thumbPodium(x: number, y: number, w: number, h: number): void {
   cv.rect(x + w * 0.62, y + 10, 14, 2, [245, 245, 240]);
 }
 
-function thumbCourt(x: number, y: number, w: number, h: number): void {
-  cv.rect(x, y, w, h, [206, 204, 196]);
-  cv.polygon(
-    [
-      [x + 4, y + h * 0.3],
-      [x + w / 2, y + h * 0.08],
-      [x + w - 4, y + h * 0.3],
-    ],
-    [120, 118, 110],
-  );
-  for (let i = 0; i < 3; i++) cv.rect(x + 8 + i * 15, y + h * 0.32, 6, h * 0.42, [245, 244, 238]);
-  cv.rect(x + 4, y + h * 0.76, w - 8, 4, [150, 148, 140]);
-  cv.rect(x + 4, y + h * 0.84, w - 8, 4, [150, 148, 140]);
-}
 
 function thumbSpace(x: number, y: number, w: number, h: number): void {
   cv.rect(x, y, w, h, [12, 14, 26]);
@@ -555,65 +528,8 @@ function thumbSpace(x: number, y: number, w: number, h: number): void {
   cv.line(x + w * 0.2, y + h * 0.36, x + w * 0.42, y + h * 0.46, 1, [220, 220, 210]);
 }
 
-function thumbChip(x: number, y: number, w: number, h: number): void {
-  cv.rect(x, y, w, h, [22, 68, 44]);
-  cv.rect(x + w * 0.28, y + h * 0.3, w * 0.44, h * 0.4, [30, 90, 60]);
-  cv.rect(x + w * 0.38, y + h * 0.4, w * 0.24, h * 0.2, [220, 220, 210]);
-  for (let i = 0; i < 3; i++) {
-    cv.rect(x + 4, y + h * (0.34 + i * 0.16), 6, 2, [200, 170, 60]);
-    cv.rect(x + w - 10, y + h * (0.34 + i * 0.16), 6, 2, [200, 170, 60]);
-  }
-  cv.line(x + 4, y + h * 0.86, x + w * 0.5, y + h * 0.6, 2, [220, 80, 60]);
-  cv.line(x + w * 0.5, y + h * 0.6, x + w - 4, y + h * 0.3, 2, [220, 80, 60]);
-}
 
-function thumbTunnel(x: number, y: number, w: number, h: number): void {
-  cv.rect(x, y, w, h, [120, 122, 118]);
-  cv.polygon(
-    [
-      [x + 4, y + h],
-      [x + 4, y + h * 0.4],
-      [x + w / 2, y + h * 0.12],
-      [x + w - 4, y + h * 0.4],
-      [x + w - 4, y + h],
-    ],
-    [52, 54, 56],
-  );
-  cv.circle(x + w * 0.5, y + h * 0.62, 7, [232, 140, 50]);
-  cv.polygon(
-    [
-      [x + w * 0.5, y + h * 0.42],
-      [x + w * 0.62, y + h * 0.66],
-      [x + w * 0.38, y + h * 0.66],
-    ],
-    [244, 190, 80],
-  );
-  cv.rect(x + w * 0.2, y + h * 0.78, 12, 6, [200, 170, 60]);
-}
 
-function thumbBoat(x: number, y: number, w: number, h: number): void {
-  cv.band(x, y, w, h, [150, 190, 205], [40, 90, 120]);
-  cv.polygon(
-    [
-      [x + w * 0.2, y + h * 0.55],
-      [x + w * 0.8, y + h * 0.55],
-      [x + w * 0.68, y + h * 0.7],
-      [x + w * 0.32, y + h * 0.7],
-    ],
-    [90, 60, 40],
-  );
-  cv.line(x + w * 0.5, y + h * 0.55, x + w * 0.5, y + h * 0.3, 2, [60, 40, 30]);
-  cv.polygon(
-    [
-      [x + w * 0.5, y + h * 0.32],
-      [x + w * 0.72, y + h * 0.52],
-      [x + w * 0.5, y + h * 0.52],
-    ],
-    [245, 245, 240],
-  );
-  cv.line(x + 4, y + h * 0.78, x + w - 4, y + h * 0.78, 1, [200, 225, 235]);
-  cv.line(x + 8, y + h * 0.86, x + w - 8, y + h * 0.86, 1, [200, 225, 235]);
-}
 
 function thumbBallot(x: number, y: number, w: number, h: number): void {
   cv.rect(x, y, w, h, [30, 86, 49]);
@@ -686,17 +602,84 @@ function thumbF1(x: number, y: number, w: number, h: number): void {
   cv.circle(x + w * 0.5, y + h * 0.62, 2, [180, 180, 180]);
 }
 
+function thumbCyber(x: number, y: number, w: number, h: number): void {
+  cv.rect(x, y, w, h, [16, 24, 40]);
+  cv.rect(x + 6, y + 7, w - 12, h * 0.56, [30, 44, 66]);
+  cv.rect(x + 8, y + 9, w - 16, h * 0.56 - 4, [20, 90, 60]);
+  cv.polygon(
+    [
+      [x + w * 0.5, y + h * 0.15],
+      [x + w * 0.68, y + h * 0.42],
+      [x + w * 0.32, y + h * 0.42],
+    ],
+    [232, 190, 60],
+  );
+  drawLine("!", x + w * 0.5 - 2, y + h * 0.38, 10, "sans-bold", [16, 24, 40]);
+  for (let i = 0; i < 3; i++) cv.rect(x + 10, y + h * (0.68 + i * 0.1), w * (0.52 - i * 0.1), 2, [120, 180, 140]);
+  cv.rect(x + w * 0.45, y + h * 0.63, 4, h * 0.1, [60, 70, 80]);
+  cv.rect(x + w * 0.38, y + h * 0.73, w * 0.24, 3, [60, 70, 80]);
+}
+
+function thumbSoccer(x: number, y: number, w: number, h: number): void {
+  cv.rect(x, y, w, h, [30, 110, 60]);
+  for (let i = 0; i < 3; i++) cv.rect(x, y + i * (h / 3), w, h / 6, [36, 122, 68]);
+  cv.rect(x + w * 0.62, y + h * 0.18, w * 0.3, h * 0.34, [245, 245, 240]);
+  cv.rect(x + w * 0.62 + 2, y + h * 0.18 + 2, w * 0.3 - 4, h * 0.34 - 4, [30, 110, 60]);
+  cv.circle(x + w * 0.32, y + h * 0.62, 11, [245, 245, 240]);
+  cv.circle(x + w * 0.32, y + h * 0.62, 3, [20, 20, 20]);
+  cv.circle(x + w * 0.28, y + h * 0.55, 2, [20, 20, 20]);
+  cv.circle(x + w * 0.37, y + h * 0.68, 2, [20, 20, 20]);
+  cv.line(x, y + h * 0.78, x + w, y + h * 0.78, 2, [245, 245, 240]);
+}
+
+function thumbGolf(x: number, y: number, w: number, h: number): void {
+  cv.band(x, y, w, h * 0.4, [150, 200, 220], [190, 220, 200]);
+  cv.rect(x, y + h * 0.4, w, h * 0.6, [120, 180, 120]);
+  cv.rect(x, y + h * 0.55, w, h * 0.45, [40, 130, 70]);
+  cv.circle(x + w * 0.6, y + h * 0.72, 14, [52, 150, 84]);
+  cv.line(x + w * 0.6, y + h * 0.72, x + w * 0.6, y + h * 0.3, 2, [245, 245, 240]);
+  cv.polygon(
+    [
+      [x + w * 0.6, y + h * 0.3],
+      [x + w * 0.82, y + h * 0.36],
+      [x + w * 0.6, y + h * 0.42],
+    ],
+    [180, 40, 32],
+  );
+  cv.circle(x + w * 0.3, y + h * 0.8, 4, [245, 245, 240]);
+  cv.circle(x + w * 0.85, y + h * 0.85, 6, [232, 220, 180]);
+}
+
+function thumbRally(x: number, y: number, w: number, h: number): void {
+  cv.rect(x, y, w, h, [120, 40, 44]);
+  cv.rect(x + 5, y + 5, 6, 12, [0, 140, 70]);
+  cv.rect(x + 11, y + 5, 6, 12, [245, 245, 240]);
+  cv.rect(x + 17, y + 5, 6, 12, [200, 40, 32]);
+  cv.rect(x + w * 0.3, y + h * 0.55, w * 0.4, h * 0.3, [60, 50, 44]);
+  cv.line(x + w * 0.5, y + h * 0.55, x + w * 0.5, y + h * 0.38, 2, [220, 220, 210]);
+  cv.circle(x + w * 0.5, y + h * 0.36, 3.5, [220, 220, 210]);
+  const heads: [number, number][] = [[0.12, 0.88], [0.3, 0.84], [0.48, 0.9], [0.66, 0.85], [0.84, 0.89]];
+  for (const [hx, hy] of heads) cv.circle(x + w * hx, y + h * hy, 5, [40, 32, 28]);
+}
+
 // ---------------------------------------------------------------- data
 // All 35 stories happened (or were first reported) on Saturday 5 Dec 2026.
-// Date traps verified out: lenacapavir (25 Nov), Cognition $78bn (3 Dec),
-// EU EUR 1.8bn Ukraine loan (4 Dec), WEF/Lagarde (4 Dec) — see DATE CHECK.
+// Date traps verified OUT by primary sources (the research file misdated
+// them — the F-16 was the biggest miss): F-16 crash (CENTCOM: 4 Dec),
+// Fujian tunnel fire (started 4 Dec 23:50), Bolton sentenced (4 Dec),
+// Nvidia 10-Q miss (filed 4 Dec), Tunisia boat (sank 4 Dec), Dior Dublin
+// show (4 Dec), Billie Holiday pardon (4 Dec), Brazil court review (began
+// 4 Dec), Mauritania boat (capsized 1 Dec), Sydney heat peak (4 Dec).
+// Also out: lenacapavir (25 Nov), Cognition $78bn (3 Dec), EU EUR 1.8bn
+// Ukraine loan (4 Dec), WEF/Lagarde (4 Dec), nuclear-ban review, Trump
+// $1.5tn, Vance Doha — see DATE CHECK footer.
 
 type Hero = {
   n: number;
   kicker: string;
   headline: string;
   summary: string;
-  sowhat: string;
+  why: string;
   source: string;
   chip: [string, RGB, RGB];
   scene: (x: number, y: number, w: number, h: number) => void;
@@ -705,14 +688,14 @@ type Hero = {
 const HEROES: Hero[] = [
   {
     n: 1,
-    kicker: "STRAIT OF HORMUZ · DEFENCE",
-    headline: "F-16 goes down near Hormuz; pilot pulled from sea",
+    kicker: "REKO DIQ, PAKISTAN · SECURITY",
+    headline: "Gunmen kill 8 at Reko Diq mine; hostages taken",
     summary:
-      "A US F-16 crashed near the Strait of Hormuz; the pilot was rescued with a drone boat's help. Iran claimed another US jet shot it down — unverified.",
-    sowhat: "SO WHAT: The Gulf is on edge after Friday's claims.",
-    source: "US authorities",
+      "Militants hit the copper-and-gold project in Balochistan, killing eight and taking hostages including at least two Australians.",
+    why: "WHY IT MATTERS: A flagship mine under attack.",
+    source: "BBC",
     chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]],
-    scene: heroF16,
+    scene: heroMine,
   },
   {
     n: 2,
@@ -720,7 +703,7 @@ const HEROES: Hero[] = [
     headline: "Russian strikes kill at least 12; Kyiv and dam hit",
     summary:
       "Russian attacks killed at least 12 across Ukraine, officials said, after missiles hit Kyiv and a dam on the Dnipro. Energy sites were hit again.",
-    sowhat: "SO WHAT: A separate toll from Friday's Kyiv strike.",
+    why: "WHY IT MATTERS: A separate toll from Friday's strike.",
     source: "Ukrainian officials",
     chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]],
     scene: heroKyiv,
@@ -730,8 +713,8 @@ const HEROES: Hero[] = [
     kicker: "FORT HOOD, TEXAS · JUSTICE",
     headline: "Army executes Fort Hood shooter by firing squad",
     summary:
-      "The US military executed Nidal Hasan by firing squad at Fort Hood, where he killed 13 and wounded 32 in 2009. The Supreme Court declined to halt it.",
-    sowhat: "SO WHAT: First US military firing squad in decades.",
+      "Nidal Hasan was executed by firing squad at Fort Hood, where he killed 13 and wounded 32 in 2009. The Supreme Court declined to halt it.",
+    why: "WHY IT MATTERS: First US firing squad in decades.",
     source: "US Army",
     chip: ["OFFICIAL", NAVY, [255, 255, 255]],
     scene: heroFortHood,
@@ -743,6 +726,7 @@ type Medium = {
   kicker: string;
   headline: string;
   summary: string;
+  key: string;
   chip: [string, RGB, RGB];
   scene: (x: number, y: number, w: number, h: number) => void;
   lat: number;
@@ -751,122 +735,141 @@ type Medium = {
 
 const MEDIUMS: Medium[] = [
   {
-    n: 4, kicker: "REKO DIQ, PAKISTAN · SECURITY", headline: "Gunmen kill 8 at Reko Diq mine",
-    summary: "Militants hit the copper-and-gold project; at least two Australians among the hostages.",
-    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbMine, lat: 29.1, lon: 62.1,
+    n: 4, kicker: "ATHENS · CYBER", headline: "Greece takes tax portal offline",
+    summary: "Tax portal down nearly three hours on Saturday after a cyber-attack on government systems.",
+    key: "KEY: Portal back up; no data leak confirmed.",
+    chip: ["REPORTED", AMBER, [255, 255, 255]], scene: thumbCyber, lat: 38.0, lon: 23.7,
   },
   {
     n: 5, kicker: "RIYADH · DEFENCE", headline: "Saudis escalate vs Houthis",
     summary: "Riyadh steps up its military response and says it downed a missile aimed at the capital.",
+    key: "KEY: Missile aimed at Riyadh said downed.",
     chip: ["OFFICIAL", NAVY, [255, 255, 255]], scene: thumbMissile, lat: 24.71, lon: 46.68,
   },
   {
     n: 6, kicker: "WASHINGTON · POLITICS", headline: "Trump names Waltz press secretary",
     summary: "UN ambassador Waltz starts 1 January, replacing Katie Zacharia, fired after five days.",
+    key: "KEY: Starts 1 Jan; Zacharia lasted 5 days.",
     chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbPodium, lat: 38.91, lon: -77.04,
   },
   {
-    n: 7, kicker: "WASHINGTON · COURTS", headline: "Bolton gets six months",
-    summary: "Former national security adviser John Bolton is sentenced to six months in prison.",
-    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbCourt, lat: 38.91, lon: -77.04,
+    n: 7, kicker: "LONDON · SPORT", headline: "Chelsea beat 10-man Liverpool 3-0",
+    summary: "Chelsea beat Liverpool 3-0; the visitors finished with ten men after a red card.",
+    key: "KEY: Champions Liverpool well beaten.",
+    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbSoccer, lat: 51.5, lon: -0.12,
   },
   {
     n: 8, kicker: "SPACE · SCIENCE", headline: "Tianwen-2 samples an asteroid",
-    summary: "China's probe touches asteroid 2016 HO3, the smallest body ever sampled. Samples due 2027.",
+    summary: "China's probe touches asteroid 2016 HO3, the smallest body ever sampled.",
+    key: "KEY: Samples return to Earth in 2027.",
     chip: ["OFFICIAL", NAVY, [255, 255, 255]], scene: thumbSpace, lat: 19.61, lon: 110.95,
   },
   {
-    n: 9, kicker: "SANTA CLARA · MARKETS", headline: "Nvidia misses SEC filing deadline",
-    summary: "The chipmaker cites 'material weaknesses' in controls; Nasdaq falls 2.4% on the news.",
-    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbChip, lat: 37.35, lon: -121.96,
+    n: 9, kicker: "BAHAMAS · GOLF", headline: "Tiger shoots 75 at Hero",
+    summary: "Tiger Woods shot 75 in the second round of his Hero World Challenge comeback.",
+    key: "KEY: His comeback rolls into the weekend.",
+    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbGolf, lat: 25.0, lon: -77.4,
   },
   {
-    n: 10, kicker: "FUJIAN, CHINA · DISASTER", headline: "Tunnel fire kills 26 in Fujian",
-    summary: "A truck fire in an expressway tunnel kills 26 people, Chinese state media says.",
-    chip: ["OFFICIAL", NAVY, [255, 255, 255]], scene: thumbTunnel, lat: 26.08, lon: 119.3,
+    n: 10, kicker: "ROME · POLITICS", headline: "Meloni unveils EUR 2.5bn energy aid",
+    summary: "Meloni tells her Atreju rally the government is working on a EUR 2.5bn energy package.",
+    key: "KEY: Announced ahead of the 2027 election.",
+    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbRally, lat: 41.9, lon: 12.5,
   },
   {
-    n: 11, kicker: "OFF TUNISIA · MIGRATION", headline: "Boat sinks off Tunisia; 23 dead",
-    summary: "At least 23 migrants, including four children, die as their boat sinks off Tunisia.",
-    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbBoat, lat: 36.8, lon: 10.18,
-  },
-  {
-    n: 12, kicker: "BANJUL, THE GAMBIA · VOTE", headline: "Gambia votes; Barrow seeks 3rd term",
+    n: 11, kicker: "BANJUL, THE GAMBIA · VOTE", headline: "Gambia votes; Barrow seeks 3rd term",
     summary: "Voters choose a president; results are not in at the evening cutoff. No winner yet.",
+    key: "KEY: 1.1m+ voters; results still pending.",
     chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbBallot, lat: 13.45, lon: -16.58,
   },
   {
-    n: 13, kicker: "DOHA · DIPLOMACY", headline: "MI6 chief warns of AI catastrophe",
+    n: 12, kicker: "DOHA · DIPLOMACY", headline: "MI6 chief warns of AI catastrophe",
     summary: "Blaise Metreweli urges West-China cooperation at the Doha Forum; cites 1.6m casualties.",
+    key: "KEY: 600k+ Russian troops killed, she says.",
     chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbDoha, lat: 25.29, lon: 51.53,
   },
   {
-    n: 14, kicker: "BRUSSELS · DIPLOMACY", headline: "West presses Russia for talks date",
-    summary: "The EU, NATO and Ukraine urge Moscow to set a talks date; envoys summoned over a transcript.",
-    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbEU, lat: 50.85, lon: 4.35,
+    n: 13, kicker: "ABU DHABI · SPORT", headline: "Hadjar takes first F1 pole",
+    summary: "Isack Hadjar claims his first Formula One pole at the season-ending Abu Dhabi GP.",
+    key: "KEY: Race itself is on Sunday.",
+    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbF1, lat: 24.47, lon: 54.37,
   },
   {
-    n: 15, kicker: "ABU DHABI · SPORT", headline: "Hadjar takes first F1 pole",
-    summary: "Isack Hadjar claims his first Formula One pole at the season-ending Abu Dhabi Grand Prix.",
-    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbF1, lat: 24.47, lon: 54.37,
+    n: 14, kicker: "FROSINONE · SPORT", headline: "Inter rally from 4-1 to draw 4-4",
+    summary: "Inter trailed 4-1 at half-time at Frosinone, then scored three late goals to draw 4-4.",
+    key: "KEY: Second 4-4 away draw in a row.",
+    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbSoccer, lat: 41.6, lon: 13.3,
+  },
+  {
+    n: 15, kicker: "BRUSSELS · DIPLOMACY", headline: "West to Moscow: name a talks date",
+    summary: "The US, EU, NATO and Ukraine say they are ready for talks; Moscow must name a date.",
+    key: "KEY: Statement published overnight Saturday.",
+    chip: ["CONFIRMED", [30, 86, 49], [255, 255, 255]], scene: thumbEU, lat: 50.85, lon: 4.35,
   },
 ];
 
 const LIST: string[] = [
-  "Iran says it targets US bases but cannot hit US soil — Araghchi (CLAIM)",
-  "Anthropic investor warns AI could end humanity within years",
-  "Hezbollah chief announces campaign over explosives-case referral",
-  "France to halve tourist visas for Russians, 2025–2027",
-  "France deports Swedish academic Andreas Malm after detention",
-  "Chinese Princeton researcher freed from ICE detention in Virginia",
-  "Chef dies after NYC subway attack; a 12-year-old is charged",
-  "Trump pardons jazz singer Billie Holiday posthumously",
-  "Marchand breaks 400m medley WR; Douglass lowers 50m free twice",
-  "Inter rally from 3–0 down to draw 4–4 at Frosinone",
-  "Fan blockade delays Man Utd v Coventry by 95 minutes",
-  "Tiger Woods shoots 75 in Hero World Challenge round two",
-  "Michel Platini sues FIFA over 2015 events",
+  "Iran vows to hit US bases if attacked (CLAIM)",
+  "Anthropic investor warns AI could end humanity in years",
+  "Hezbollah chief rejects disarmament",
+  "France halves tourist visas for Algerians",
+  "France deports academic Andreas Malm after detention",
+  "Princeton researcher freed from ICE detention in Virginia",
+  "Chef dies after NYC subway attack; a 12-year-old charged",
+  "SpiceJet suspends flights Dec 5-10; charters continue",
+  "Marchand breaks 400m medley world record",
+  "Man Utd fans block team bus; kick-off delayed 95 min",
+  "Platini sues FIFA over 2015 events",
   "Al-Sharaa: 3m+ Syrians returned; 2m homes planned",
-  "Dior's Anderson shows Irish tweed, linen and lace in Dublin",
-  "Brazil court weighs law to cut Bolsonaro's term; 5 of 10 back it",
-  "Nuclear ban treaty ends first review, backs total elimination",
-  "Trump renews call for a $1.5 trillion defence budget",
-  "Vance meets Qatari and Emirati officials over Iran channels",
+  "EU frees EUR 1.78bn for Ukraine air defence",
+  "Doha Forum opens; Guterres addresses leaders",
+  "Iran FM Araghchi: dialogue needed 'to save lives'",
   "Astronaut Anil Menon to run a marathon on the ISS treadmill",
+  "Gaza force could enter in 30-60 days, Board of Peace says",
+  "Plateau toll rises to 62 after Barkin Ladi attacks",
+  "Douglass lowers 50m freestyle record twice",
+  "Lecce beat Napoli; Monza stun Como in Serie A",
 ];
 
 const STATS: [string, string][] = [
   ["12", "KILLED IN KYIV STRIKES"],
-  ["26", "DEAD IN FUJIAN TUNNEL FIRE"],
-  ["23", "DEAD AS BOAT SINKS OFF TUNISIA"],
   ["8", "KILLED AT REKO DIQ MINE"],
-  ["6", "MONTHS FOR BOLTON"],
+  ["123", "RUSSIAN DRONES OVERNIGHT"],
+  ["1.1M+", "GAMBIA VOTERS"],
+  ["3-0", "CHELSEA OVER LIVERPOOL"],
   ["1", "FIRST POLE FOR HADJAR"],
 ];
 
 const DATE_CHECK =
-  "US jobs −6,000 (4 Dec) · Kyiv mourning day (4 Dec) · Sarov fire (4 Dec) · Papua toll 62 (4 Dec) · RBI hike to 6.00% (4 Dec) · Hormuz tanker claims (4 Dec) · TSMC Arizona fab (4 Dec) · Spain election (4 Dec) · WEF picks Lagarde (4 Dec) · Bitcoin slide (3 Dec) · Cognition $78bn raise (3 Dec) · Lenacapavir in Zambia (25 Nov) · EU EUR 1.8bn Ukraine loan (4 Dec)";
+  "F-16 crash (4 Dec) · Fujian tunnel fire (4 Dec) · Bolton sentenced (4 Dec) · Nvidia 10-Q miss (4 Dec) · Tunisia boat (4 Dec) · Dior Dublin show (4 Dec) · Billie Holiday pardon (4 Dec) · Brazil court review (4 Dec) · Mauritania boat (1 Dec) · Sydney heat peak (4 Dec) · US jobs -6,000 (4 Dec) · Kyiv mourning day (4 Dec) · Sarov fire (4 Dec) · Papua toll 62 (4 Dec) · RBI hike to 6.00% (4 Dec) · Hormuz tanker claims (4 Dec) · TSMC Arizona fab (4 Dec) · Spain election (4 Dec) · WEF picks Lagarde (4 Dec) · Bitcoin slide (3 Dec) · Cognition $78bn raise (3 Dec) · Lenacapavir in Zambia (25 Nov) · EU EUR 1.8bn Ukraine loan (4 Dec)";
 
-const TIMELINE =
-  "DAWN  F-16 crash  ·  MORNING  Reko Diq attack  ·  MIDDAY  Doha Forum  ·  AFTERNOON  Abu Dhabi pole  ·  EVENING  Hasan execution";
+const UTC_ITEMS: [string, string][] = [
+  ["OVERNIGHT", "Kyiv strikes"],
+  ["MORNING", "Reko Diq attack"],
+  ["MIDDAY", "Doha Forum opens"],
+  ["AFTERNOON", "Hadjar takes pole"],
+  ["EVENING", "Hasan executed"],
+];
 
 // map pins: [number, lat, lon, dx, dy] (dx/dy nudge the badge off the true point)
+// Europe pins are nudged wide — 6 pins share a ~100px span, so leader
+// lines keep the numbers readable instead of stacking on each other.
 const PINS: [number, number, number, number, number][] = [
-  [1, 26.18, 56.24, 12, -8],
-  [2, 50.45, 30.52, 0, 0],
+  [1, 29.1, 62.1, 12, -8],
+  [2, 50.45, 30.52, 16, -14],
   [3, 31.13, -97.77, 0, 0],
-  [4, 29.1, 62.1, 0, 0],
-  [5, 24.71, 46.68, 0, 0],
-  [6, 38.91, -77.04, -8, -12],
-  [7, 38.91, -77.04, 14, 8],
+  [4, 38.0, 23.7, 10, 22],
+  [5, 24.71, 46.68, -12, 10],
+  [6, 38.91, -77.04, -10, -10],
+  [7, 51.5, -0.12, -16, -12],
   [8, 19.61, 110.95, 0, 0],
-  [9, 37.35, -121.96, 0, 0],
-  [10, 26.08, 119.3, 0, 0],
-  [11, 36.8, 10.18, 0, 0],
-  [12, 13.45, -16.58, 0, 0],
-  [13, 25.29, 51.53, -4, -16],
-  [14, 50.85, 4.35, 0, 0],
-  [15, 24.47, 54.37, 10, 10],
+  [9, 25.0, -77.4, 10, 10],
+  [10, 41.9, 12.5, -18, 12],
+  [11, 13.45, -16.58, 0, 0],
+  [12, 25.29, 51.53, -12, -12],
+  [13, 24.47, 54.37, 12, 10],
+  [14, 41.6, 13.3, 18, 14],
+  [15, 50.85, 4.35, 0, -18],
 ];
 
 // ---------------------------------------------------------------- layout
@@ -910,28 +913,38 @@ function drawStats(): void {
   for (let i = 0; i < STATS.length; i++) {
     const x = CX + i * cellW;
     cv.rect(x, 108, 26, 3, GOLD);
-    drawLine(STATS[i][0], x, 134, 28, "serif-bold", GREEN_DK);
-    const labelLines = wrapText(STATS[i][1], 8.5, "sans-bold", cellW - 12);
-    let ly = 146;
-    for (const ln of labelLines.slice(0, 2)) {
-      drawLine(ln, x, ly, 8.5, "sans-bold", MUTED);
-      ly += 11;
-    }
+    drawLine(STATS[i][0], x, 132, 28, "serif-bold", GREEN_DK);
+    // one line only — labels are written to fit; a second line would be
+    // hidden behind the hero cards, as in v1
+    drawLine(STATS[i][1], x, 144, 8.5, "sans-bold", MUTED);
+  }
+}
+
+function drawUTCStrip(): void {
+  const y = 158;
+  const h = 22;
+  cv.rect(CX, y, CW, h, GREEN_DK);
+  let px = CX + 10;
+  px += drawLine("THE DAY IN UTC", px, y + 15, 9, "sans-bold", GOLD_LT) + 14;
+  for (let i = 0; i < UTC_ITEMS.length; i++) {
+    px += drawLine(UTC_ITEMS[i][0], px, y + 15, 9, "sans-bold", GOLD_LT);
+    px += drawLine(" " + UTC_ITEMS[i][1], px, y + 15, 9, "sans", [255, 255, 255]);
+    if (i < UTC_ITEMS.length - 1) px += drawLine("  ·  ", px, y + 15, 9, "sans", GOLD_LT);
   }
 }
 
 function drawHero(h: Hero, x: number, y: number, w: number, hh: number): void {
   cv.roundedRect(x, y, w, hh, 4, CARD);
   cv.frame(x, y, w, hh, CARD_LINE);
-  const ih = 100;
+  const ih = 96;
   h.scene(x + 1, y + 1, w - 2, ih);
   badge(x + 20, y + 20, h.n, 12);
   const cw = chipWidth(h.chip[0]);
   chip(x + w - cw - 8, y + 10, h.chip[0], h.chip[1], h.chip[2]);
-  drawLine(h.kicker, x + 12, y + 118, 8.5, "sans-bold", GREEN);
-  drawText(h.headline, x + 12, y + 138, 16, "serif-bold", INK, w - 24, 19);
-  drawText(h.summary, x + 12, y + 174, 10, "sans", INK, w - 24, 12);
-  drawLine(h.sowhat, x + 12, y + 212, 9.5, "sans-bold", GREEN_DK);
+  drawLine(h.kicker, x + 12, y + 110, 8.5, "sans-bold", GREEN);
+  drawText(h.headline, x + 12, y + 128, 16, "serif-bold", INK, w - 24, 19);
+  drawText(h.summary, x + 12, y + 164, 11, "sans", INK, w - 24, 13.5);
+  drawLine(h.why, x + 12, y + 205, 9.5, "sans-bold", GREEN_DK);
   drawLine("Source: " + h.source, x + 12, y + hh - 6, 8.5, "sans", MUTED);
 }
 
@@ -944,9 +957,10 @@ function drawMedium(m: Medium, x: number, y: number, w: number, hh: number): voi
   const tw = w - 68;
   const cw = chipWidth(m.chip[0]);
   chip(x + w - cw - 6, y + 4, m.chip[0], m.chip[1], m.chip[2]);
-  drawLine(m.kicker, tx, y + 13, 8, "sans-bold", GREEN);
-  drawLine(m.headline, tx, y + 27, 11, "sans-bold", INK);
-  drawText(m.summary, tx, y + 41, 9, "sans", INK, tw, 11.5);
+  drawLine(m.kicker, tx, y + 11, 8, "sans-bold", GREEN);
+  drawLine(m.headline, tx, y + 23, 11, "sans-bold", INK);
+  drawText(m.summary, tx, y + 35, 10, "sans", INK, tw, 12);
+  drawLine(m.key, tx, y + 59, 9, "sans-bold", GREEN_DK);
 }
 
 // Sutherland–Hodgman clip of a polygon to a rect
@@ -986,9 +1000,9 @@ function clipPoly(
 
 function drawMap(): void {
   const mx = CX;
-  const my = 652;
+  const my = 695;
   const mw = CW;
-  const mh = 143;
+  const mh = 108;
   drawLine("WHERE IT HAPPENED — 15 PLACES ON THE MAP", mx, my - 6, 11, "sans-bold", GREEN_DK);
   cv.rect(mx, my, mw, mh, SEA);
   cv.frame(mx, my, mw, mh, CARD_LINE);
@@ -1022,29 +1036,28 @@ function drawMap(): void {
 }
 
 function drawList(): void {
-  drawLine("ALSO ON SATURDAY 5 DECEMBER", CX, 812, 11, "sans-bold", GREEN_DK);
+  drawLine("ALSO ON SATURDAY 5 DECEMBER", CX, 817, 11, "sans-bold", GREEN_DK);
   const colW = 466;
   for (let i = 0; i < LIST.length; i++) {
     const col = i < 10 ? 0 : 1;
     const row = i % 10;
     const x = CX + col * (colW + 20);
-    const y = 828 + row * 12;
+    const y = 829 + row * 12;
     const num = String(16 + i);
-    drawLine(num, x, y, 9.5, "sans-bold", RED);
-    drawLine(LIST[i], x + 22, y, 9.5, "sans", INK);
+    drawLine(num, x, y, 10, "sans-bold", RED);
+    drawLine(LIST[i], x + 22, y, 10.5, "sans", INK);
   }
 }
 
 function drawFooter(): void {
-  cv.rect(CX, 944, CW, 1, GOLD);
-  drawCentered(TIMELINE, CX + CW / 2, 958, 9.5, "sans", INK);
-  drawLine("DATE CHECK — LEFT OUT ON PURPOSE (NOT 5 DECEMBER):", CX, 974, 9, "sans-bold", RED);
-  drawText(DATE_CHECK, CX, 986, 8.5, "sans", MUTED, CW, 11);
+  cv.rect(CX, 945, CW, 1, GOLD);
+  drawLine("DATE CHECK — LEFT OUT ON PURPOSE (NOT 5 DECEMBER):", CX, 959, 9, "sans-bold", RED);
+  drawText(DATE_CHECK, CX, 971, 9, "sans", MUTED, CW, 11);
   drawCentered(
     "Drawings are illustrations, not photographs. Sources: vocemundi · Augerton Digest · Open Chronicle · AP · Reuters · BBC.",
     CX + CW / 2,
     1012,
-    8,
+    8.5,
     "sans",
     MUTED,
   );
@@ -1056,10 +1069,11 @@ function main(): void {
   drawRail();
   drawMasthead();
   drawStats();
+  drawUTCStrip();
   const heroXs = [CX, CX + 320, CX + 640];
-  for (let i = 0; i < 3; i++) drawHero(HEROES[i], heroXs[i], 148, 312, 232);
-  const medY0 = 386;
-  const medH = 58;
+  for (let i = 0; i < 3; i++) drawHero(HEROES[i], heroXs[i], 186, 312, 220);
+  const medY0 = 412;
+  const medH = 64;
   const medGap = 5;
   for (let i = 0; i < 12; i++) {
     const row = Math.floor(i / 3);
